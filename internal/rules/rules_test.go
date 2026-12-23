@@ -12,7 +12,7 @@ import (
 
 func TestCredentialFindingDoesNotExposeMatchedValue(t *testing.T) {
 	root := t.TempDir()
-	secret := "pass" + "word = " + "\"this-is-a-" + "fixture-only-value-123\""
+	secret := "pass" + "word = " + string(rune(34)) + "fixture-only-value-123" + string(rune(34))
 	if err := os.WriteFile(filepath.Join(root, "settings.go"), []byte(secret), 0600); err != nil {
 		t.Fatal(err)
 	}
