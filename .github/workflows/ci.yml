@@ -2,27 +2,47 @@ name: CI
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches:
+      - main
+      - "feat/**"
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    name: Go checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.23.12"
           cache: true
-      - name: Format Go sources
-        run: go fmt ./...
+
+      - name: Show toolchain
+        run: |
+          go version
+          go env GOMOD GOPATH
+
+      - name: Format
+        run: gofmt -w ./cmd ./internal
+
       - name: Vet
         run: go vet ./...
+
       - name: Test
-        run: go test -race ./...
+        run: go test -race -count=1 ./...
+
       - name: Build
-        run: go build ./cmd/prodready
+        run: go build -trimpath -o /tmp/prodready ./cmd/prodready
