@@ -8,6 +8,7 @@ import (
 	"github.com/2KAY-kat/prodready/internal/project"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -102,22 +103,66 @@ func envIgnore(_ context.Context, p *project.Project) audit.RuleResult {
 }
 func lockfiles(_ context.Context, p *project.Project) audit.RuleResult {
 	r := result("DEP-001", "Dependency lockfile presence", "Dependencies")
-	pairs := [][2]string{{"go.mod", "go.sum"}, {"package.json", "package-lock.json"}, {"composer.json", "composer.lock"}, {"Cargo.toml", "Cargo.lock"}, {"pyproject.toml", "poetry.lock"}}
 	var missing []string
-	for _, pair := range pairs {
-		if _, ok := p.Files[pair[0]]; ok {
-			if _, ok = p.Files[pair[1]]; !ok {
-				missing = append(missing, pair[1])
+	for manifest := range p.Files {
+		dir := filepath.ToSlash(filepath.Dir(manifest))
+		base := filepath.Base(manifest)
+		has := func(names ...string) bool {
+			for _, name := range names {
+				candidate := name
+				if dir != "." { candidate = dir + "/" + name }
+				if _, ok := p.Files[candidate]; ok { return true }
+			}
+			return false
+		}
+		switch base {
+		case "package.json":
+			if !has("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml") {
+				missing = append(missing, manifest+" (package lockfile)")
+			}
+		case "composer.json":
+			if !has("composer.lock") { missing = append(missing, manifest+" (composer.lock)") }
+		case "Cargo.toml":
+			if !has("Cargo.lock") { missing = append(missing, manifest+" (Cargo.lock)") }
+		case "pyproject.toml":
+			if !has("poetry.lock", "uv.lock", "pdm.lock") { missing = append(missing, manifest+" (Python lockfile)") }
+		case "Pipfile":
+			if !has("Pipfile.lock") { missing = append(missing, manifest+" (Pipfile.lock)") }
+		case "go.mod":
+			if hasGoRequirements(p.Files[manifest]) && !has("go.sum") {
+				missing = append(missing, manifest+" (go.sum)")
 			}
 		}
 	}
 	if len(missing) > 0 {
+		sort.Strings(missing)
 		r.Status = audit.Warn
-		r.Summary = "Expected lockfile not detected: " + strings.Join(missing, ", ")
-		r.Findings = []audit.Finding{item(r.ID, "medium", "Dependency lockfile missing", r.Summary, "", 0, "Commit the package manager lockfile when reproducible dependency resolution is required by your build or deployment process.")}
+		r.Summary = "Lockfile not detected for: " + strings.Join(missing, ", ")
+		r.Findings = []audit.Finding{item(r.ID, "medium", "Dependency lockfile missing", r.Summary, "", 0, "Commit the appropriate package-manager lockfile beside each dependency manifest when required for reproducible dependency resolution.")}
 	}
 	return r
 }
+
+func hasGoRequirements(data []byte) bool {
+	inRequireBlock := false
+	for _, raw := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "//") { continue }
+		if strings.HasPrefix(line, "require (") {
+			inRequireBlock = true
+			continue
+		}
+		if inRequireBlock {
+			if line == ")" { inRequireBlock = false; continue }
+			fields := strings.Fields(line)
+			if len(fields) >= 2 { return true }
+			continue
+		}
+		if strings.HasPrefix(line, "require ") && len(strings.Fields(line)) >= 3 { return true }
+	}
+	return false
+}
+
 func tests(_ context.Context, p *project.Project) audit.RuleResult {
 	r := result("TEST-001", "Automated test files present", "Testing")
 	for n := range p.Files {
