@@ -13,7 +13,11 @@ type Project struct {
 	Stacks []string
 }
 
-var ignored = map[string]bool{".git": true, "node_modules": true, "vendor": true, "dist": true, "build": true, "coverage": true, ".next": true, ".venv": true, "venv": true, "target": true}
+var ignored = map[string]bool{
+	".git": true, "node_modules": true, "vendor": true, "dist": true,
+	"build": true, "coverage": true, ".next": true, ".venv": true,
+	"venv": true, "target": true,
+}
 
 func Scan(root string) (*Project, error) {
 	abs, err := filepath.Abs(root)
@@ -27,6 +31,7 @@ func Scan(root string) (*Project, error) {
 	if !info.IsDir() {
 		return nil, os.ErrInvalid
 	}
+
 	p := &Project{Root: abs, Files: map[string][]byte{}}
 	err = filepath.WalkDir(abs, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -41,6 +46,7 @@ func Scan(root string) (*Project, error) {
 		if entry.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
+
 		rel, err := filepath.Rel(abs, path)
 		if err != nil {
 			return err
@@ -50,6 +56,7 @@ func Scan(root string) (*Project, error) {
 		if strings.HasPrefix(base, ".env") && base != ".env.example" {
 			return nil
 		}
+
 		info, err := entry.Info()
 		if err != nil {
 			return err
@@ -70,32 +77,44 @@ func Scan(root string) (*Project, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	p.Stacks = detectStacks(p.Files)
+	return p, nil
+}
+
+// detectStacks identifies technologies from manifest filenames at any depth.
+// Paths are intentionally retained in Project.Files; stack names are unique.
+func detectStacks(files map[string][]byte) []string {
 	found := map[string]bool{}
-	for name := range p.Files {
-		switch {
-		case name == "go.mod":
+	for path := range files {
+		switch filepath.Base(path) {
+		case "go.mod":
 			found["Go"] = true
-		case name == "composer.json":
+		case "composer.json":
 			found["PHP"] = true
-		case name == "package.json":
+		case "package.json":
 			found["JavaScript/TypeScript"] = true
-		case name == "requirements.txt" || name == "pyproject.toml":
+		case "requirements.txt", "pyproject.toml":
 			found["Python"] = true
-		case name == "Cargo.toml":
+		case "Cargo.toml":
 			found["Rust"] = true
-		case name == "pom.xml" || name == "build.gradle" || name == "build.gradle.kts":
+		case "pom.xml", "build.gradle", "build.gradle.kts":
 			found["JVM"] = true
-		case name == "Gemfile":
+		case "Gemfile":
 			found["Ruby"] = true
-		}
-		if filepath.Base(name) == "Dockerfile" {
+		case "Dockerfile":
 			found["Docker"] = true
 		}
 	}
-	for _, stack := range []string{"Go", "PHP", "JavaScript/TypeScript", "Python", "Rust", "JVM", "Ruby", "Docker"} {
+
+	var stacks []string
+	for _, stack := range []string{
+		"Go", "PHP", "JavaScript/TypeScript", "Python",
+		"Rust", "JVM", "Ruby", "Docker",
+	} {
 		if found[stack] {
-			p.Stacks = append(p.Stacks, stack)
+			stacks = append(stacks, stack)
 		}
 	}
-	return p, nil
+	return stacks
 }
